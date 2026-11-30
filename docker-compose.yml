@@ -10,6 +10,10 @@ services:
       # Never run the Flask debugger here: run.py defaults FLASK_DEBUG to True,
       # and the Werkzeug debugger is an interactive console.
       FLASK_DEBUG: "false"
+      # Start the simulated clock in the busiest window instead of at midnight,
+      # so a short (10-round) run isn't spent in the overnight off-peak hours.
+      # An hour 0-23 pins it; remove the line for upstream behaviour.
+      OASIS_START_HOUR: ${OASIS_START_HOUR:-auto}
     ports:
       # Loopback only: the backend has no auth of its own, so it must not be
       # reachable from the network. Host ports are configurable in .env

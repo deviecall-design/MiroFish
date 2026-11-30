@@ -1090,6 +1090,50 @@ def get_active_agents_for_round(
     return active_agents
 
 
+def _hour_weight(time_config: Dict[str, Any], agent_configs: List[Dict[str, Any]], hour: int) -> float:
+    """Expected activity at a simulated hour: the hour's multiplier times how many agents are awake."""
+    peak = time_config.get("peak_hours", [9, 10, 11, 14, 15, 20, 21, 22])
+    off_peak = time_config.get("off_peak_hours", [0, 1, 2, 3, 4, 5])
+    if hour in peak:
+        mult = time_config.get("peak_activity_multiplier", 1.5)
+    elif hour in off_peak:
+        mult = time_config.get("off_peak_activity_multiplier", 0.3)
+    else:
+        mult = 1.0
+    awake = sum(1 for c in agent_configs if hour in c.get("active_hours", list(range(8, 23))))
+    return float(mult) * awake
+
+
+def resolve_start_hour(config: Dict[str, Any], total_rounds: int, minutes_per_round: int) -> int:
+    """Simulated hour of day the first round starts at.
+
+    Upstream always starts at 00:00, so a short (round-capped) run spends most
+    of its rounds in the overnight off-peak window, where almost no agent acts.
+    OASIS_START_HOUR sets it: an hour 0-23, or "auto" to pick the start whose
+    window of total_rounds rounds has the most expected activity. Unset keeps
+    the upstream behaviour (0).
+    """
+    raw = (os.environ.get("OASIS_START_HOUR") or "").strip().lower()
+    if not raw:
+        return 0
+    if raw != "auto":
+        try:
+            return max(0, min(23, int(raw)))
+        except ValueError:
+            return 0
+    time_config = config.get("time_config", {})
+    agent_configs = config.get("agent_configs", [])
+    minutes_per_round = max(1, int(minutes_per_round or 60))
+
+    def score(start: int) -> float:
+        return sum(
+            _hour_weight(time_config, agent_configs, (start + (r * minutes_per_round) // 60) % 24)
+            for r in range(max(1, total_rounds))
+        )
+
+    return max(range(24), key=lambda h: (score(h), -h))
+
+
 class PlatformSimulation:
     """平台模拟结果容器"""
     def __init__(self):
@@ -1223,6 +1267,10 @@ async def run_twitter_simulation(
         if total_rounds < original_rounds:
             log_info(f"轮数已截断: {original_rounds} -> {total_rounds} (max_rounds={max_rounds})")
     
+    start_hour = resolve_start_hour(config, total_rounds, minutes_per_round)
+    if start_hour and main_logger:
+        main_logger.info(f"Simulated clock starts at {start_hour:02d}:00 (OASIS_START_HOUR)")
+
     start_time = datetime.now()
     
     for round_num in range(total_rounds):
@@ -1232,7 +1280,7 @@ async def run_twitter_simulation(
                 main_logger.info(f"收到退出信号，在第 {round_num + 1} 轮停止模拟")
             break
         
-        simulated_minutes = round_num * minutes_per_round
+        simulated_minutes = start_hour * 60 + round_num * minutes_per_round
         simulated_hour = (simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
         
@@ -1422,6 +1470,10 @@ async def run_reddit_simulation(
         if total_rounds < original_rounds:
             log_info(f"轮数已截断: {original_rounds} -> {total_rounds} (max_rounds={max_rounds})")
     
+    start_hour = resolve_start_hour(config, total_rounds, minutes_per_round)
+    if start_hour and main_logger:
+        main_logger.info(f"Simulated clock starts at {start_hour:02d}:00 (OASIS_START_HOUR)")
+
     start_time = datetime.now()
     
     for round_num in range(total_rounds):
@@ -1431,7 +1483,7 @@ async def run_reddit_simulation(
                 main_logger.info(f"收到退出信号，在第 {round_num + 1} 轮停止模拟")
             break
         
-        simulated_minutes = round_num * minutes_per_round
+        simulated_minutes = start_hour * 60 + round_num * minutes_per_round
         simulated_hour = (simulated_minutes // 60) % 24
         simulated_day = simulated_minutes // (60 * 24) + 1
         

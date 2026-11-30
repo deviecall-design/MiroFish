@@ -93,3 +93,12 @@ upstream paths) returns 401 for missing, empty, wrong, truncated, extended and
 non-Bearer credentials, that nothing gets queued, and that the adapter fails closed with no key.
 
 Licence: this adapter lives in the AGPL-3.0 MiroFish fork and is reached over HTTP.
+
+## Simulated clock
+
+Upstream starts every run's simulated clock at 00:00. With rounds capped at 10
+(one simulated hour each), a run then spends most of its rounds in the overnight
+off-peak window, where almost no agent acts (the first capped test scored 5 posts).
+`docker-compose.yml` sets `OASIS_START_HOUR=auto`, which starts the clock at the
+window with the most expected activity for that run's generated time config. Set
+an hour 0-23 in `.env` to pin it.

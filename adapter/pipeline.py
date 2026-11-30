@@ -158,8 +158,10 @@ def run_pipeline(
     if distill_mode == "llm" and chat is not None:
         try:
             reading = distill.distill_llm(texts, seed_material, chat)
+            if reading is None:
+                log.warning("LLM distillation reply could not be parsed; using lexicon")
         except Exception as e:  # provider hiccup: fall back, never fail the job for it
-            log.warning("LLM distillation failed, using lexicon: %s", type(e).__name__)
+            log.warning("LLM distillation failed, using lexicon: %s: %s", type(e).__name__, str(e)[:200])
     if reading is None:
         reading = distill.distill_lexicon(texts)
     mark("distill")
@@ -185,10 +187,15 @@ def run_pipeline(
 def openai_chat(api_key: str, base_url: str, model: str) -> Callable[[List[Dict[str, str]]], str]:
     from openai import OpenAI
 
-    client = OpenAI(api_key=api_key, base_url=base_url, timeout=120)
+    # One retry and a 60 s cap: a slow provider should fall back to the lexicon
+    # in about two minutes, not hold the job for six.
+    client = OpenAI(api_key=api_key, base_url=base_url, timeout=60, max_retries=1)
 
     def chat(messages):
         r = client.chat.completions.create(model=model, messages=messages, temperature=0.2, max_tokens=1500)
-        return r.choices[0].message.content or ""
+        text = r.choices[0].message.content or ""
+        if "[" not in text:
+            log.warning("distillation reply had no JSON array (first 200 chars): %r", text[:200])
+        return text
 
     return chat
