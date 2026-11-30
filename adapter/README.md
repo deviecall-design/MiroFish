@@ -15,8 +15,10 @@ contract `deviecall-design/mirofish-trader` already uses
 - **Every request on every path** needs `Authorization: Bearer <MIROFISH_API_KEY>`
   (constant-time compare). Anything else gets `401`. With no key configured the
   adapter fails closed (`503`) and refuses to start.
-- The upstream Flask backend has no auth of its own. Keep it on `127.0.0.1:5001`
+- The upstream Flask backend has no auth of its own. Keep it on `127.0.0.1`
   and only ever expose the adapter (default `127.0.0.1:5002`) through a tunnel.
+  `docker-compose.yml` binds every port to loopback and turns the Flask debugger
+  off (`FLASK_DEBUG=false`; the backend otherwise defaults it to on).
 - Request bodies are capped at 64 KB and seeds at 20,000 characters.
 
 ## What a run does
@@ -45,7 +47,35 @@ Jobs run one at a time in a background thread, are persisted to
 | `ADAPTER_DISTILL` | `llm` | `llm` or `lexicon` (no LLM call) |
 | `ADAPTER_DISTILL_MODEL` | `LLM_MODEL_NAME` | |
 
-## Run (Mac Mini)
+## Run (Mac Mini, Docker)
+
+The adapter runs as a second service in `docker-compose.yml`, from the same
+image as the backend. It talks to the backend over the compose network
+(`http://mirofish:5001`), and every published port is bound to `127.0.0.1`.
+
+```bash
+cd ~/mirofish-oasis
+docker compose up -d              # backend + frontend + adapter
+docker compose ps                 # all three Up
+docker logs mirofish-adapter      # "Running on http://0.0.0.0:5002"
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:5002/health   # 401: auth works
+curl -s -H "Authorization: Bearer $(grep ^MIROFISH_API_KEY= .env | cut -d= -f2)" http://127.0.0.1:5002/health
+```
+
+The adapter refuses to start until `MIROFISH_API_KEY` is in `.env`. Only the
+adapter's port is ever exposed through the tunnel (`cloudflared tunnel --url
+http://127.0.0.1:5002`); never the backend's or the frontend's.
+
+Host port overrides go in `.env`: `MIROFISH_FRONTEND_PORT`, `MIROFISH_BACKEND_PORT`,
+`ADAPTER_HOST_PORT`. On a Mac where an SSH tunnel already holds 3000 and 5001:
+
+```env
+MIROFISH_FRONTEND_PORT=3100
+MIROFISH_BACKEND_PORT=5101
+VITE_API_BASE_URL=http://localhost:5101
+```
+
+### Without Docker
 
 ```bash
 cd ~/mirofish-oasis/backend && caffeinate -dimsu uv run python run.py      # backend, 127.0.0.1:5001

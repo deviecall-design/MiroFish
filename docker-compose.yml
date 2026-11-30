@@ -6,9 +6,40 @@ services:
     container_name: mirofish
     env_file:
       - .env
+    environment:
+      # Never run the Flask debugger here: run.py defaults FLASK_DEBUG to True,
+      # and the Werkzeug debugger is an interactive console.
+      FLASK_DEBUG: "false"
     ports:
-      - "3000:3000"
-      - "5001:5001"
+      # Loopback only: the backend has no auth of its own, so it must not be
+      # reachable from the network. Host ports are configurable in .env
+      # (e.g. MIROFISH_FRONTEND_PORT=3100 when 3000 is already taken).
+      - "127.0.0.1:${MIROFISH_FRONTEND_PORT:-3000}:3000"
+      - "127.0.0.1:${MIROFISH_BACKEND_PORT:-5001}:5001"
     restart: unless-stopped
     volumes:
       - ./backend/uploads:/app/backend/uploads
+
+  # Authenticated shim for mirofish-trader (adapter/README.md). Reaches the
+  # backend over the compose network, so the backend's own host port is never
+  # needed by it. This is the only service meant to be exposed through a tunnel.
+  adapter:
+    image: ghcr.io/666ghj/mirofish:latest
+    container_name: mirofish-adapter
+    depends_on:
+      - mirofish
+    env_file:
+      - .env
+    environment:
+      MIROFISH_BACKEND_URL: http://mirofish:5001
+      ADAPTER_HOST: 0.0.0.0
+      ADAPTER_PORT: "5002"
+      ADAPTER_STATE_DIR: /app/adapter_state
+    working_dir: /app
+    command: ["/app/backend/.venv/bin/python", "-m", "adapter"]
+    ports:
+      - "127.0.0.1:${ADAPTER_HOST_PORT:-5002}:5002"
+    restart: unless-stopped
+    volumes:
+      - ./adapter:/app/adapter:ro
+      - ./adapter_state:/app/adapter_state
