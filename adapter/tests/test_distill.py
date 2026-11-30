@@ -27,3 +27,21 @@ def test_llm_distill_parses_and_falls_back():
     assert r["method"] == "llm" and r["bias"] == 0.6
     assert distill.distill_llm(["a", "b"], "BTC", lambda m: "no json") is None
     assert distill.distill_llm([], "BTC", lambda m: "[1]") is None
+
+
+def test_parse_stances_tolerates_common_model_formats():
+    from adapter.distill import parse_stances
+    assert parse_stances("```json\n[-0.5, 0.2, 0]\n```", 3) == [-0.5, 0.2, 0.0]
+    assert parse_stances('["-0.5", "0.2", "0"]', 3) == [-0.5, 0.2, 0.0]
+    assert parse_stances('[{"stance": -0.4}, {"stance": 0.6}]', 2) == [-0.4, 0.6]
+    assert parse_stances("<think>post 1 is bearish [x]</think>[-0.7, 0.1]", 2) == [-0.7, 0.1]
+    assert parse_stances("1. -0.6\n2. 0.3\n3. 0", 3) == [-0.6, 0.3, 0.0]
+    assert parse_stances("Post 1: -0.8\nPost 2: 0.0", 2) == [-0.8, 0.0]
+    assert parse_stances("[[-0.2, 0.4]]", 2) == [-0.2, 0.4]
+    assert parse_stances("[-0.5, 0.2, 0.1, 0.3]", 3) == [-0.5, 0.2, 0.1]
+
+
+def test_parse_stances_rejects_too_few_values():
+    from adapter.distill import parse_stances
+    assert parse_stances("I cannot score these posts.", 10) is None
+    assert parse_stances("[0.5]", 10) is None

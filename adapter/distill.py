@@ -5,9 +5,12 @@ Same aggregate as the trader's persona council: bias is the mean stance in
 """
 
 import json
+import logging
 import math
 import re
 from typing import Any, Dict, Iterable, List, Optional
+
+log = logging.getLogger("mirofish.adapter")
 
 TEXT_ACTIONS = {"CREATE_POST", "CREATE_COMMENT", "QUOTE_POST", "REPOST"}
 
@@ -59,7 +62,25 @@ def distill_lexicon(texts: List[str]) -> Dict[str, Any]:
     return {**aggregate(stances), "method": "lexicon", "stances": stances}
 
 
-def parse_stances(raw: str, n: int) -> Optional[List[float]]:
+_THINK = re.compile(r"<think>.*?</think>", re.S | re.I)
+_LINE_INDEX = re.compile(r"^\s*(?:post\s*)?#?\d+\s*[.):\-]\s+", re.I | re.M)
+_NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.\d+|\.\d+|\d+)(?![\w.])")
+
+
+def _as_stance(v: Any) -> Optional[float]:
+    if isinstance(v, dict):
+        v = v.get("stance", v.get("score"))
+    if isinstance(v, str):
+        try:
+            v = float(v.strip())
+        except ValueError:
+            return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return max(-1.0, min(1.0, float(v)))
+
+
+def _from_json(raw: str) -> Optional[List[float]]:
     start, end = raw.find("["), raw.rfind("]")
     if start < 0 or end <= start:
         return None
@@ -67,12 +88,30 @@ def parse_stances(raw: str, n: int) -> Optional[List[float]]:
         arr = json.loads(raw[start : end + 1])
     except ValueError:
         return None
-    vals = []
-    for v in arr:
-        if isinstance(v, dict):
-            v = v.get("stance")
-        if isinstance(v, (int, float)) and math.isfinite(v):
-            vals.append(max(-1.0, min(1.0, float(v))))
+    if isinstance(arr, list) and len(arr) == 1 and isinstance(arr[0], list):
+        arr = arr[0]
+    if not isinstance(arr, list):
+        return None
+    vals = [_as_stance(v) for v in arr]
+    return [v for v in vals if v is not None]
+
+
+def _from_text(raw: str) -> List[float]:
+    """Loose fallback: numbers in [-1, 1] after dropping '1.' / 'Post 2:' line indices."""
+    body = _LINE_INDEX.sub("", raw)
+    out = []
+    for m in _NUMBER.finditer(body):
+        v = float(m.group())
+        if -1.0 <= v <= 1.0:
+            out.append(v)
+    return out
+
+
+def parse_stances(raw: str, n: int) -> Optional[List[float]]:
+    raw = _THINK.sub("", raw or "")
+    vals = _from_json(raw)
+    if vals is None or len(vals) < max(1, n // 2):
+        vals = _from_text(raw)
     if len(vals) < max(1, n // 2):
         return None
     return vals[:n]
@@ -95,7 +134,10 @@ def distill_llm(texts: List[str], instrument_hint: str, chat) -> Optional[Dict[s
         {"role": "user", "content": f"Instrument / bulletin:\n{instrument_hint[:800]}\n\nPosts:\n{numbered}"},
     ]
     raw = chat(messages)
-    stances = parse_stances(raw or "", min(len(texts), 120))
+    n = min(len(texts), 120)
+    stances = parse_stances(raw or "", n)
     if stances is None:
+        # Model output only (scores for simulated posts), never the API key.
+        log.warning("could not parse %d stances from reply (first 300 chars): %r", n, (raw or "")[:300])
         return None
     return {**aggregate(stances), "method": "llm", "stances": stances}
