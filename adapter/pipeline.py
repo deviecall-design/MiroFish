@@ -147,6 +147,12 @@ def run_pipeline(
 
     on_progress("distill", 95, {})
     actions = client.get(f"/api/simulation/{sim_id}/actions", params={"limit": 5000}).get("actions", [])
+    # The engine stays up after a run, waiting for interview commands. Nothing
+    # here interviews, so close it to free the process and its RAM. Best effort.
+    try:
+        client.post("/api/simulation/close-env", json={"simulation_id": sim_id, "timeout": 30})
+    except Exception as e:
+        log.warning("close-env failed for %s: %s", sim_id, type(e).__name__)
     texts = distill.post_texts(actions)
     reading = None
     if distill_mode == "llm" and chat is not None:
